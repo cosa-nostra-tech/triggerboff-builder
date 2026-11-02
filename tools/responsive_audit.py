@@ -359,6 +359,24 @@ async def run(port, shots, out):
             if not ident or 'composer=true' not in ident['detail']:
                 print(f"HARNESS FAILURE: {name} did not render the chat screen ({ident})"); sys.exit(2)
 
+            # HARD GATE: the page must be HYDRATED, not just served. Server-rendered
+            # markup is a desktop-layout snapshot: `useIsMobile()` starts false, so the
+            # 210px sidebar column and the desktop composer padding are what SSR emits at
+            # every width. Measured at 390x844 on an unhydrated load: the composer pill was
+            # 2px wide and the send button sat at x=415, outside the viewport — and every
+            # check below scored it clean, because the checks describe whatever DOM is in
+            # front of them. Unhydrated markup is therefore a harness failure, never a pass.
+            hydrated = await page.evaluate("""() => {
+              const ta = document.querySelector('textarea');
+              if (!ta) return false;
+              return Object.getOwnPropertyNames(ta).some(k =>
+                k.startsWith('__reactFiber$') || k.startsWith('__reactProps$'));
+            }""")
+            if not hydrated:
+                print(f"HARNESS FAILURE: {name} served but React never hydrated — the DOM is "
+                      f"server-rendered desktop markup, so nothing measured here is the real UI")
+                sys.exit(2)
+
             found = [d for d in probe if not d['kind'].startswith('probe:')]
             results.append({"viewport": name, "w": w, "h": h, "defects": found})
             for d in found:
