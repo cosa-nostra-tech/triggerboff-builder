@@ -275,6 +275,34 @@ PROBE = r"""
   }
   if (spill.length) add('control-label-spills-out', spill.length + ' control(s)', spill.slice(0, 4));
 
+  // 10. The chat column must stay a column above the Figma frame's width. Every inset on
+  //     this screen is an absolute left offset copied from the 1440 frame (224 for the
+  //     welcome stack and the message list, 174 for the composer), so above 1440 the whole
+  //     column stayed pinned to the sidebar's right edge: measured at 1920x1080 the composer
+  //     ended at x=1061 and ~45% of the window, right of it, was empty — in the welcome AND
+  //     the populated state. Nothing above caught it: no overflow, no overlap, every box
+  //     inside the viewport. These two measure the composition a person reads.
+  if (vw > 1440) {
+    const pill2 = document.querySelector('textarea')?.parentElement;
+    const h1w = document.querySelector('h1');
+    if (pill2) {
+      const pr2 = pill2.getBoundingClientRect();
+      const off = Math.round((pr2.left + pr2.width / 2) - vw / 2);
+      if (Math.abs(off) > 24)
+        add('chat-column-stranded-left', 'composer centre x=' +
+            Math.round(pr2.left + pr2.width / 2) + ' vs viewport centre ' + Math.round(vw / 2) +
+            ' (' + off + 'px off) — the column is pinned left in a ' + vw + 'px window');
+      if (h1w && /unfair advantage/i.test(h1w.textContent || '')) {
+        const hr2 = h1w.getBoundingClientRect();
+        const inset = Math.round(hr2.left - pr2.left);
+        if (Math.abs(inset - 50) > 6 || hr2.right > pr2.right + 2)
+          add('welcome-off-column', 'heading left inset ' + inset + 'px from the composer ' +
+              '(frame: 50) and heading right ' + Math.round(hr2.right) + ' vs composer right ' +
+              Math.round(pr2.right));
+      }
+    }
+  }
+
   return out;
 }
 """
