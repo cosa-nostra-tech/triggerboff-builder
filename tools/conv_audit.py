@@ -100,9 +100,25 @@ async def run(port, out):
                                         "domain": "127.0.0.1", "path": "/",
                                         "httpOnly": True, "secure": False}])
                 page = await ctx.new_page()
-                await page.route("**/api/messages", lambda route: route.fulfill(
-                    status=200, content_type="application/json",
-                    body=json.dumps({"messages": [{"role": r, "content": c} for r, c in MSGS]})))
+
+                # The app moved from /api/messages to conversation threads
+                # (GET /api/threads -> {threads:[...]}, then GET /api/threads/<id> ->
+                # {messages:[...]}). Stub the routes it ACTUALLY calls, or the screen
+                # renders empty and the audit dies as a false "harness failure".
+                _msgs = [{"role": r, "content": c} for r, c in MSGS]
+
+                async def _threads(route):
+                    u = route.request.url
+                    if u.rstrip("/").endswith("/api/threads"):
+                        body = {"threads": [{"id": TEST_UID, "title": "12 Bridge St, Erskineville",
+                                             "updated_at": "2026-12-01T00:00:00Z",
+                                             "messages": len(MSGS)}]}
+                    else:
+                        body = {"messages": _msgs}
+                    await route.fulfill(status=200, content_type="application/json",
+                                        body=json.dumps(body))
+
+                await page.route(lambda url: "/api/threads" in url, _threads)
                 await page.goto(f"http://127.0.0.1:{port}/dashboard/chat",
                                 wait_until="networkidle", timeout=30000)
                 await page.wait_for_timeout(2000)
