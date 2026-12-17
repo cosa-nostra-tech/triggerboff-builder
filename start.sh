@@ -100,19 +100,45 @@ hermes plugins enable triggerboff-property >/dev/null 2>&1 || true
 #     present. The guard now checks for the real browser binary.
 #  2. PLAYWRIGHT_BROWSERS_PATH points at the volume so the download survives
 #     redeploys instead of being wiped with the container.
+#  3. requirements.txt installs playwright UNPINNED, so a box that redeploys
+#     after a Playwright release upgrades the python package (e.g. 1.66 wants
+#     chromium build 1259) while the volume still holds the OLD browser (1255).
+#     The old guard only checked that SOME chromium-* dir existed, so it saw
+#     1255, skipped the whole block, and the audit died at launch with
+#     "Executable doesn't exist ... chrome-headless-shell-1259". The OS shared
+#     libraries (libatomic1 for playwright's node driver, plus xvfb/mesa/atk/…)
+#     live in the CONTAINER filesystem and are lost on every redeploy, so they
+#     must be re-ensured too. The guard therefore re-runs whenever the installed
+#     playwright version has no matching browser, OR the container's shared
+#     libraries have been wiped (a volume marker alone would survive a redeploy
+#     while libatomic1/xvfb did not — so we check for the lib itself as well).
 export PLAYWRIGHT_BROWSERS_PATH=/data/.hermes/home/.playwright
-if ! ls -d "$PLAYWRIGHT_BROWSERS_PATH"/chromium-* >/dev/null 2>&1; then
+_pw_ver="$(python3 -c 'from importlib.metadata import version; print(version("playwright"))' 2>/dev/null || echo none)"
+_pw_marker="/data/.hermes/home/.playwright/.ready-${_pw_ver}"
+_pw_need=0
+[ -f "$_pw_marker" ] || _pw_need=1
+ls -d "$PLAYWRIGHT_BROWSERS_PATH"/chromium-* >/dev/null 2>&1 || _pw_need=1
+ldconfig -p 2>/dev/null | grep -q 'libatomic\.so\.1' || _pw_need=1
+if [ "$_pw_need" = 1 ]; then
   python3 -m pip install --quiet playwright Pillow numpy || true
   # `playwright install --with-deps` shells out to `sudo apt-get`, and sudo is
-  # not present in this image — it silently fails. Install the shared libraries
-  # Chromium needs directly instead.
+  # not present in this image — install the shared libraries Chromium needs
+  # directly instead. libatomic1 is required by playwright's bundled node driver.
   apt-get update -qq || true
   apt-get install -y -qq --no-install-recommends \
-    libglib2.0-0 libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
-    libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
-    libgbm1 libasound2 libpango-1.0-0 libcairo2 libxcb1 libx11-6 libx11-xcb1 \
-    libxext6 libxi6 || true
+    libatomic1 libglib2.0-0 libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 \
+    libatspi2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 \
+    libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2 \
+    libxcb1 libx11-6 libx11-xcb1 libxext6 libxi6 libxt6 libxmu6 libxrender1 \
+    libxshmfence1 libgl1 libglx0 libglx-mesa0 libgl1-mesa-dri \
+    libxxf86vm1 xvfb fonts-liberation || true
+  # Belt-and-braces: the official deps resolver (runs as root here, so no sudo).
+  playwright install-deps chromium >/dev/null 2>&1 || true
   playwright install chromium || true
+  # Only mark ready once the browser binary for THIS playwright version exists.
+  if ls -d "$PLAYWRIGHT_BROWSERS_PATH"/chromium-* >/dev/null 2>&1; then
+    touch "$_pw_marker"
+  fi
 fi
 
 # ── End TriggerBOFF Builder bootstrap ─────────────────────────────────────────
